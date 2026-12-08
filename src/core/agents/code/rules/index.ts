@@ -15,6 +15,8 @@ import { varUsageRule } from './varUsage.js';
 import { anyTypeRule } from './anyType.js';
 import { floatingPromisesRule } from './floatingPromises.js';
 import { functionMetricsRule } from './functionMetrics.js';
+import { todoCommentsRule } from './todoComments.js';
+import { insecureUrlRule } from './insecureUrl.js';
 
 export const codeRules: readonly CodeRule[] = [
   syntaxErrorsRule,
@@ -26,6 +28,8 @@ export const codeRules: readonly CodeRule[] = [
   anyTypeRule,
   floatingPromisesRule,
   functionMetricsRule,
+  todoCommentsRule,
+  insecureUrlRule,
 ];
 
 export * from './types.js';

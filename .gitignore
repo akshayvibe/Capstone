@@ -3,3 +3,9 @@ dist/
 *.log
 .env
 .DS_Store
+dist-tests/
+# Compiled output must only live in dist/ — never next to sources
+src/**/*.js
+# HELIX report exports
+*.sarif
+helix-report.md

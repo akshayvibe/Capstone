@@ -171,7 +171,7 @@ Three concrete agents inherit from `BaseAgent` and return a normalized
 
 | Agent | Intent | What it does |
 | ----- | ------ | ------------ |
-| `CodeAgent` | `analyze` | Parses `.ts/.tsx/.js/.jsx` with `web-tree-sitter`; runs AST rules for syntax errors, loose equality, empty catches, unreachable code, `var`, `any`, floating promises, and function metrics. |
+| `CodeAgent` | `analyze` | Parses `.ts/.tsx/.js/.jsx` with `web-tree-sitter`; runs AST rules for syntax errors, loose equality, empty catches, unreachable code, `var`, `any`, floating promises, function metrics, `TODO`/`FIXME` markers, and hard-coded local / plain-HTTP URLs. |
 | `SecurityAgent` | `secure` | Wraps `semgrep`, `gitleaks`, and `npm audit`; parses JSON with Zod; maps findings to severity-ranked issues; redacts secrets in evidence. |
 | `EnvironmentAgent` | `monitor` | Probes Docker, Git, OS processes, listening ports, and system metrics (`os`); one failing probe never suppresses the others. |
 
@@ -239,6 +239,72 @@ export HELIX_CODE_MAX_FILES=200           # CodeAgent scan budget
 export HELIX_AGENT_TOOL_TIMEOUT_MS=60000  # per-tool subprocess timeout
 ```
 
+## Reports, CI gating & project config
+
+### Export reports (`--output`, `--format`)
+
+```bash
+helix analyze "review src" -o helix-report.md      # Markdown (PR comment / demo)
+helix secure "ci scan" -o helix.sarif              # SARIF 2.1.0 (GitHub Code Scanning)
+helix analyze "review src" --format md > out.md     # --format alone prints to stdout
+```
+
+The format is inferred from the extension (`.md`, `.sarif` / `.sarif.json`,
+`.json`); `--format md|sarif|json` overrides it. The normal terminal output is
+still shown when writing to a file.
+
+SARIF output is a single run from the `HELIX` driver with root-relative URIs
+and stable fingerprints, so alerts track across CI runs. Issues with no file
+location (environment probes, missing tools) are omitted and counted in
+`runs[0].properties.unlocatedIssues`.
+
+### Fail CI on findings (`--fail-on`)
+
+```bash
+helix analyze "ci" --fail-on high     # exit 1 if any high/critical finding
+```
+
+Accepts `critical | high | medium | low | info`. Scan bookkeeping
+(`tool-unavailable`, `parse-failure`, `rule-error`) never trips the gate, so a
+runner without semgrep does not fail the build. Exit codes: `0` ok, `1` findings
+at/above threshold, `2` invalid usage or config, `3` an agent failed (takes
+precedence over `1`).
+
+Example GitHub Actions step:
+
+```yaml
+- run: npm ci && npm run build
+- run: node dist/index.js analyze "ci" -o helix.sarif --fail-on high
+- uses: github/codeql-action/upload-sarif@v3
+  if: always()
+  with: { sarif_file: helix.sarif }
+```
+
+### Project policy (`.helixrc.json`)
+
+Commit a `.helixrc.json` at the repository root (see `.helixrc.example.json`):
+
+```json
+{
+  "failOn": "high",
+  "ignorePaths": ["scripts/", "**/*.generated.ts"],
+  "rules": {
+    "disabled": ["console-statement"],
+    "severity": { "todo-comment": "low" }
+  }
+}
+```
+
+| Key | Effect |
+| --- | --- |
+| `failOn` | Default for `--fail-on` (the flag wins). |
+| `ignorePaths` | Gitignore-style globs (`*`, `**`, `?`); patterns without `/` match at any depth. CodeAgent skips these files entirely; other agents' findings in them are dropped. |
+| `rules.disabled` | Rule ids whose findings are removed from every agent's report. |
+| `rules.severity` | Per-rule severity overrides; counts and summaries are recomputed. |
+
+Unknown keys or bad values fail fast with exit `2` and a message naming the
+offending field — a typo never silently disables your policy.
+
 ## Testing
 
 Tests use Node's built-in test runner (`node:test`) so no extra test
@@ -259,6 +325,12 @@ Test coverage:
 - `tests/security/tools.test.ts` — issue mapping and secret redaction.
 - `tests/code/rules.test.ts` — tree-sitter AST rule detection on fixture
   source files.
+- `tests/orchestrator/orchestrator.test.ts` — flag / Laya / heuristic routing,
+  fan-out, timeouts, error isolation, and `.helixrc.json` policy.
+- `tests/cli/exporters.test.ts` — Markdown and SARIF export.
+- `tests/cli/options.test.ts` — `--output` / `--format` / `--fail-on` parsing.
+- `tests/utils/projectConfig.test.ts` — config validation, glob matching,
+  report filtering.
 
 ## Layout
 
@@ -280,6 +352,8 @@ Test coverage:
 - `src/core/rag/ProjectIndexer.ts`, `HashEmbeddingFunction.ts` — RAG layer.
 - `src/types/index.ts` — strict contracts: Laya payloads, ChromaDB
   metadata, `UnifiedAgentContext`, `AgentReport`, runtime config.
+- `src/cli/exporters.ts` — Markdown / SARIF / JSON report export.
+- `src/utils/projectConfig.ts` — `.helixrc.json` loading and glob matching.
 - `src/utils/config.ts` — env-driven `HelixConfig`; `src/utils/errors.ts` —
   `LayaUnavailableError`, `VectorStoreError`, `Tool*Error`, `AstParseError`;
   `src/utils/exec.ts` — shared safe subprocess runner.

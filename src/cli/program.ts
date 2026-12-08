@@ -1,12 +1,16 @@
 import { Command } from 'commander';
+import fs from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import type winston from 'winston';
 import type { ProjectIndexer } from '../core/rag/ProjectIndexer.js';
 import type { IOrchestratorAgent } from '../core/orchestrator/IOrchestratorAgent.js';
 import type { AgentIntent, AgentPayload, HelixConfig, RawCliOptions } from '../types/index.js';
 import { CliValidationError } from '../utils/errors.js';
+import type { ProjectConfig } from '../utils/projectConfig.js';
+import { countFindingsAtOrAbove } from '../core/agents/report.js';
 import { runChatLoop } from './chat.js';
-import { DEFAULT_TIMEOUT_MS, intentsFromOptions, normalizeOptions } from './options.js';
+import { collectReports, exportResponse, HELIX_VERSION } from './exporters.js';
+import { DEFAULT_TIMEOUT_MS, intentsFromOptions, normalizeOptions, normalizeReportingOptions } from './options.js';
 import { renderResponse } from './render.js';
 import { runTui } from './tui/tui.js';
 
@@ -16,6 +20,8 @@ export interface CliContext {
   config: HelixConfig;
   /** RAG indexer for the chat `/index` command; chat works without it. */
   indexer?: ProjectIndexer | undefined;
+  /** Policy from `.helixrc.json` (supplies the `--fail-on` default). */
+  projectConfig?: ProjectConfig | undefined;
 }
 
 /**
@@ -38,6 +44,9 @@ export function mergeRawOptions(parent: RawCliOptions, own: RawCliOptions): RawC
     json: parent.json === true || own.json === true ? true : undefined,
     dryRun: parent.dryRun === true || own.dryRun === true ? true : undefined,
     timeout: ownTimeout !== defaultTimeout ? ownTimeout : parentTimeout,
+    output: own.output ?? parent.output,
+    format: own.format ?? parent.format,
+    failOn: own.failOn ?? parent.failOn,
   };
 }
 
@@ -49,11 +58,15 @@ function sharedOptions(cmd: Command): Command {
     .option('--dry-run', 'plan routing without executing agents', false)
     .option('--json', 'emit machine-readable JSON response', false)
     .option('--timeout <ms>', 'per-agent timeout in milliseconds', String(DEFAULT_TIMEOUT_MS))
-    .option('-v, --verbose', 'verbose (debug) logging', false);
+    .option('-v, --verbose', 'verbose (debug) logging', false)
+    .option('-o, --output <file>', 'write the report to a file (format inferred from .md / .sarif / .json)')
+    .option('--format <format>', 'report format: md | sarif | json (prints to stdout when no --output)')
+    .option('--fail-on <severity>', 'exit 1 if any finding is at or above: critical | high | medium | low | info');
 }
 
 async function handlePrompt(prompt: string | undefined, raw: RawCliOptions, ctx: CliContext): Promise<void> {
   const options = normalizeOptions(raw);
+  const reporting = normalizeReportingOptions(raw, { failOn: ctx.projectConfig?.failOn });
   if (prompt === undefined || prompt.trim().length === 0) {
     throw new CliValidationError('Missing <prompt>. Provide a natural-language task, e.g. helix "audit auth for injection flaws" --secure.');
   }
@@ -82,9 +95,29 @@ async function handlePrompt(prompt: string | undefined, raw: RawCliOptions, ctx:
   }
 
   const response = await ctx.orchestrator.dispatch(payload);
-  renderResponse(response, options);
+
+  if (reporting.format !== undefined && reporting.output === undefined) {
+    // `--format` alone: the export *is* the stdout output (pipe-friendly).
+    process.stdout.write(exportResponse(response, reporting.format));
+  } else {
+    renderResponse(response, options);
+  }
+  if (reporting.output !== undefined && reporting.format !== undefined) {
+    await fs.writeFile(reporting.output, exportResponse(response, reporting.format), 'utf8');
+    console.error(`Report (${reporting.format}) written to ${reporting.output}`);
+  }
+
   if (response.results.some((r) => !r.success)) {
     process.exitCode = 3;
+  }
+
+  if (reporting.failOn !== undefined) {
+    const count = countFindingsAtOrAbove(collectReports(response), reporting.failOn);
+    if (count > 0) {
+      console.error(`✘ ${count} finding${count === 1 ? '' : 's'} at or above "${reporting.failOn}" severity (--fail-on ${reporting.failOn})`);
+      // An agent failure (exit 3) is the more important signal; keep it.
+      if (process.exitCode === undefined || process.exitCode === 0) process.exitCode = 1;
+    }
   }
 }
 
@@ -97,12 +130,14 @@ export function buildProgram(ctx: CliContext): Command {
   program
     .name('helix')
     .description('HELIX — AI-powered multi-agent software development assistant')
-    .version('0.1.0', '-V, --version', 'output the version number')
+    .version(HELIX_VERSION, '-V, --version', 'output the version number')
     .addHelpText(
       'after',
       '\nExamples:\n' +
         '  helix "refactor login handler" --analyze\n' +
         '  helix "audit auth for injection flaws" --secure --json\n' +
+        '  helix analyze "review src" -o report.md          # Markdown report\n' +
+        '  helix secure "ci scan" -o helix.sarif --fail-on high  # CI gate + GitHub Code Scanning\n' +
         '  helix secure "scan api for XSS"\n' +
         '  helix run agents --analyze   # "agents" treated as prompt, not subcommand\n' +
         '  helix -- agents               # "--" also disambiguates prompt text\n' +

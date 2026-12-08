@@ -59,6 +59,32 @@ describe('CodeAgent rules', () => {
     ctx.tree.delete();
   });
 
+  it('detects TODO / FIXME comments with graded severity', async () => {
+    const ctx = await parseFixture('todoComments.ts');
+    const issues = codeRules.flatMap((rule) => rule.check(ctx)).filter((i) => i.ruleId === 'todo-comment');
+    assert.equal(issues.length, 2);
+    const todo = issues.find((i) => i.title === 'TODO comment');
+    const fixme = issues.find((i) => i.title === 'FIXME comment');
+    assert.equal(todo?.severity, 'info');
+    assert.equal(todo?.message, 'TODO: replace with a real cache');
+    assert.equal(fixme?.severity, 'low');
+    assert.equal(fixme?.message, 'FIXME: handle negative input');
+    ctx.tree.delete();
+  });
+
+  it('flags loopback and plain-http URLs but not https or XML namespaces', async () => {
+    const ctx = await parseFixture('insecureUrl.ts');
+    const issues = codeRules.flatMap((rule) => rule.check(ctx)).filter((i) => i.ruleId === 'insecure-url');
+    assert.deepEqual(
+      issues.map((i) => [i.title, i.location?.line, i.severity]),
+      [
+        ['Hard-coded local URL', 1, 'low'],
+        ['Insecure HTTP URL', 2, 'medium'],
+      ],
+    );
+    ctx.tree.delete();
+  });
+
   it('produces no issues for a clean sample', async () => {
     const ctx = await parseFixture('clean.ts');
     const ids = ruleIds(ctx);

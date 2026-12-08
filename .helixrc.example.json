@@ -1,0 +1,11 @@
+{
+  "failOn": "high",
+  "ignorePaths": ["scripts/", "**/*.generated.ts", "tests/fixtures/"],
+  "rules": {
+    "disabled": ["console-statement"],
+    "severity": {
+      "todo-comment": "low",
+      "insecure-url": "high"
+    }
+  }
+}

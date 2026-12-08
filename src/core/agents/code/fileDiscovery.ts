@@ -17,6 +17,8 @@ export interface DiscoveryOptions {
   ignorePatterns?: readonly RegExp[];
   /** Files to prioritize (e.g. from RAG retrieved chunks). */
   priorityFiles?: readonly string[];
+  /** Extra project-level ignore predicate (e.g. `.helixrc.json` ignorePaths). */
+  isIgnored?: ((fullPath: string) => boolean) | undefined;
 }
 
 const DEFAULT_IGNORE_PATTERNS: RegExp[] = [
@@ -52,7 +54,7 @@ export async function discoverSourceFiles(options: DiscoveryOptions): Promise<st
       if (found.length >= options.maxFiles) return;
 
       const fullPath = path.join(dir, entry.name);
-      if (patterns.some((pattern) => pattern.test(fullPath))) {
+      if (patterns.some((pattern) => pattern.test(fullPath)) || options.isIgnored?.(fullPath) === true) {
         continue;
       }
 

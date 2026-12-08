@@ -18,9 +18,20 @@ import { codeRules } from './rules/index.js';
 const DEFAULT_MAX_FILES = 200;
 const DEFAULT_MAX_FILE_BYTES = 1024 * 1024;
 
+export interface CodeAgentOptions {
+  /** Skip files matching project ignore paths before parsing them. */
+  isIgnoredPath?: ((filePath: string) => boolean) | undefined;
+}
+
 export class CodeAgent extends BaseAgent {
   public readonly name = 'CodeAgent';
   public readonly intent = 'analyze' as const;
+  private readonly isIgnoredPath: ((filePath: string) => boolean) | undefined;
+
+  public constructor(options: CodeAgentOptions = {}) {
+    super();
+    this.isIgnoredPath = options.isIgnoredPath;
+  }
 
   protected async run(payload: AgentPayload): Promise<{ success: boolean; summary: string; data: AgentReport }> {
     const report = emptyReport(this.name, this.intent);
@@ -31,7 +42,7 @@ export class CodeAgent extends BaseAgent {
 
     let filePaths: string[];
     try {
-      filePaths = await discoverSourceFiles({ rootPath, maxFiles, priorityFiles });
+      filePaths = await discoverSourceFiles({ rootPath, maxFiles, priorityFiles, isIgnored: this.isIgnoredPath });
     } catch (err: unknown) {
       return {
         success: false,

@@ -67,3 +67,55 @@ export function attachRawEvidence(report: AgentReport, raw: unknown, verbose: bo
 export function severityRank(severity: Severity): number {
   return SEVERITY_ORDER.indexOf(severity);
 }
+
+/** Narrow an unknown `AgentResult.data` to an `AgentReport`. */
+export function isAgentReport(data: unknown): data is AgentReport {
+  return typeof data === 'object' && data !== null && 'issues' in data && 'counts' in data;
+}
+
+/**
+ * Bookkeeping issues about the scan itself (missing tool, unparsable
+ * file, crashed rule). Excluded from `--fail-on` so a CI box without
+ * semgrep does not fail the build on an `info` "tool unavailable" note.
+ */
+export const META_RULE_IDS: ReadonlySet<string> = new Set(['tool-unavailable', 'parse-failure', 'rule-error']);
+
+/** Count real findings at or above `threshold` severity across reports. */
+export function countFindingsAtOrAbove(reports: readonly AgentReport[], threshold: Severity): number {
+  const limit = severityRank(threshold);
+  let count = 0;
+  for (const report of reports) {
+    for (const issue of report.issues) {
+      if (!META_RULE_IDS.has(issue.ruleId) && severityRank(issue.severity) <= limit) count += 1;
+    }
+  }
+  return count;
+}
+
+/** Project policy applied to every agent report (see `.helixrc.json`). */
+export interface ReportFilter {
+  disabledRules: readonly string[];
+  severityOverrides: Readonly<Record<string, Severity>>;
+  isIgnoredPath: (filePath: string) => boolean;
+}
+
+/**
+ * Return a new report with disabled rules and ignored paths removed and
+ * severity overrides applied. Counts are rebuilt so they always match
+ * `issues`. The input report is not mutated.
+ */
+export function applyReportFilter(report: AgentReport, filter: ReportFilter): AgentReport {
+  const disabled = new Set(filter.disabledRules);
+  const next: AgentReport = {
+    ...report,
+    issues: [],
+    counts: { critical: 0, high: 0, medium: 0, low: 0, info: 0 },
+  };
+  for (const issue of report.issues) {
+    if (disabled.has(issue.ruleId)) continue;
+    if (issue.location !== undefined && filter.isIgnoredPath(issue.location.filePath)) continue;
+    const override = filter.severityOverrides[issue.ruleId];
+    addIssue(next, override !== undefined ? { ...issue, severity: override } : issue);
+  }
+  return next;
+}

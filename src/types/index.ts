@@ -19,6 +19,12 @@ export interface RawCliOptions {
   json?: boolean | undefined;
   dryRun?: boolean | undefined;
   timeout?: string | undefined;
+  /** Write the report to this file (`-o, --output`). */
+  output?: string | undefined;
+  /** Export format: md | sarif | json (`--format`). */
+  format?: string | undefined;
+  /** Minimum severity that makes the run exit non-zero (`--fail-on`). */
+  failOn?: string | undefined;
 }
 
 /** Normalized, validated CLI options used across the app. */
